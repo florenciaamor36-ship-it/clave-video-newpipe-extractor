@@ -129,6 +129,10 @@ public class YoutubeStreamExtractor extends StreamExtractor {
     private static boolean fetchIosClient;
 
     private JsonObject playerResponse;
+    @Nullable
+    private JsonObject mwebStreamingData;
+    @Nullable
+    private String mwebCpn;
     private JsonObject nextResponse;
 
     @Nullable
@@ -708,7 +712,7 @@ public class YoutubeStreamExtractor extends StreamExtractor {
     public String getServerAbrStreamingUrl() {
         assertPageFetched();
         return java.util.stream.Stream.of(
-            // html5StreamingData,
+            new Pair<>(mwebStreamingData, mwebCpn),
             new Pair<>(visionOsStreamingData, visionOsCpn),
             new Pair<>(androidStreamingData, androidCpn),
             new Pair<>(iosStreamingData, iosCpn))
@@ -875,6 +879,21 @@ public class YoutubeStreamExtractor extends StreamExtractor {
         final boolean noPoTokenProviderSet = poTokenProviderInstance == null;
 
         fetchVisionOsClient(localization, contentCountry, videoId);
+        final boolean visionOsRejected = isBotVerificationRequired(playerResponse);
+        if (visionOsRejected) {
+            final PoTokenResult webPoToken = poTokenProviderInstance == null
+                    ? null : poTokenProviderInstance.getWebClientPoToken(videoId);
+            if (webPoToken != null) {
+                mwebCpn = generateContentPlaybackNonce();
+                playerResponse = YoutubeStreamHelper.getMwebPlayerResponse(
+                        contentCountry, localization, videoId, mwebCpn, webPoToken);
+                checkPlayabilityStatus(playerResponse.getObject(PLAYABILITY_STATUS));
+                if (isPlayerResponseNotValid(playerResponse, videoId)) {
+                    throw new ExtractionException("MWEB player response is not valid");
+                }
+                mwebStreamingData = playerResponse.getObject(STREAMING_DATA);
+            }
+        }
 
         setStreamType();
 
@@ -894,6 +913,20 @@ public class YoutubeStreamExtractor extends StreamExtractor {
                         .done())
                 .getBytes(StandardCharsets.UTF_8);
         nextResponse = getJsonPostResponse(NEXT, nextBody, localization);
+    }
+
+    private static boolean isBotVerificationRequired(@Nullable final JsonObject response) {
+        if (response == null) {
+            return false;
+        }
+        final JsonObject playabilityStatus = response.getObject(PLAYABILITY_STATUS);
+        if (playabilityStatus == null) {
+            return false;
+        }
+        final String status = playabilityStatus.getString("status", "");
+        final String reason = playabilityStatus.getString("reason", "");
+        return status.equalsIgnoreCase("login_required")
+                && reason.toLowerCase(Locale.ROOT).contains("not a bot");
     }
 
     private static void checkPlayabilityStatus(@Nonnull final JsonObject playabilityStatus)
@@ -1159,6 +1192,8 @@ public class YoutubeStreamExtractor extends StreamExtractor {
             final List<T> streamList = new ArrayList<>();
 
             java.util.stream.Stream.of(
+                    new Pair<>(mwebStreamingData,
+                            new Pair<>(mwebCpn, (String) null)),
                     new Pair<>(androidStreamingData,
                             new Pair<>(androidCpn, androidStreamingUrlsPoToken)),
                     new Pair<>(visionOsStreamingData, new Pair<>(visionOsCpn, (String) null)),
