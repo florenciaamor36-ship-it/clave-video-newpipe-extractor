@@ -878,21 +878,38 @@ public class YoutubeStreamExtractor extends StreamExtractor {
         final PoTokenProvider poTokenProviderInstance = poTokenProvider;
         final boolean noPoTokenProviderSet = poTokenProviderInstance == null;
 
-        fetchVisionOsClient(localization, contentCountry, videoId);
-        final boolean visionOsRejected = isBotVerificationRequired(playerResponse);
+        SignInConfirmNotBotException visionOsBotException = null;
+        boolean visionOsRejected = false;
+        try {
+            fetchVisionOsClient(localization, contentCountry, videoId);
+        } catch (final SignInConfirmNotBotException e) {
+            if (!isBotVerificationRequired(playerResponse)) {
+                throw e;
+            }
+            // fetchVisionOsClient stores the response before checking playability. Keep that
+            // rejected response available so the PoToken fallback below can inspect it.
+            visionOsBotException = e;
+            visionOsRejected = true;
+        }
+        visionOsRejected |= isBotVerificationRequired(playerResponse);
         if (visionOsRejected) {
             final PoTokenResult webPoToken = poTokenProviderInstance == null
                     ? null : poTokenProviderInstance.getWebClientPoToken(videoId);
-            if (webPoToken != null) {
-                mwebCpn = generateContentPlaybackNonce();
-                playerResponse = YoutubeStreamHelper.getMwebPlayerResponse(
-                        contentCountry, localization, videoId, mwebCpn, webPoToken);
-                checkPlayabilityStatus(playerResponse.getObject(PLAYABILITY_STATUS));
-                if (isPlayerResponseNotValid(playerResponse, videoId)) {
-                    throw new ExtractionException("MWEB player response is not valid");
+            if (webPoToken == null) {
+                if (visionOsBotException != null) {
+                    throw visionOsBotException;
                 }
-                mwebStreamingData = playerResponse.getObject(STREAMING_DATA);
+                throw new SignInConfirmNotBotException(
+                        "YouTube rejected the VisionOS player response and no MWEB PoToken was available");
             }
+            mwebCpn = generateContentPlaybackNonce();
+            playerResponse = YoutubeStreamHelper.getMwebPlayerResponse(
+                    contentCountry, localization, videoId, mwebCpn, webPoToken);
+            checkPlayabilityStatus(playerResponse.getObject(PLAYABILITY_STATUS));
+            if (isPlayerResponseNotValid(playerResponse, videoId)) {
+                throw new ExtractionException("MWEB player response is not valid");
+            }
+            mwebStreamingData = playerResponse.getObject(STREAMING_DATA);
         }
 
         setStreamType();
