@@ -893,8 +893,14 @@ public class YoutubeStreamExtractor extends StreamExtractor {
         }
         visionOsRejected |= isBotVerificationRequired(playerResponse);
         if (visionOsRejected) {
-            final PoTokenResult webPoToken = poTokenProviderInstance == null
-                    ? null : poTokenProviderInstance.getWebClientPoToken(videoId);
+            final PoTokenResult webPoToken;
+            try {
+                webPoToken = poTokenProviderInstance == null
+                        ? null : poTokenProviderInstance.getWebClientPoToken(videoId);
+            } catch (final Exception e) {
+                throw new ExtractionException("MWEB_PO_TOKEN_GENERATION_FAILED: "
+                        + e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+            }
             if (webPoToken == null) {
                 if (visionOsBotException != null) {
                     throw visionOsBotException;
@@ -903,13 +909,33 @@ public class YoutubeStreamExtractor extends StreamExtractor {
                         "YouTube rejected the VisionOS player response and no MWEB PoToken was available");
             }
             mwebCpn = generateContentPlaybackNonce();
-            playerResponse = YoutubeStreamHelper.getMwebPlayerResponse(
-                    contentCountry, localization, videoId, mwebCpn, webPoToken);
-            checkPlayabilityStatus(playerResponse.getObject(PLAYABILITY_STATUS));
+            final JsonObject mwebResponse;
+            try {
+                mwebResponse = YoutubeStreamHelper.getMwebPlayerResponse(
+                        contentCountry, localization, videoId, mwebCpn, webPoToken);
+            } catch (final Exception e) {
+                throw new ExtractionException("MWEB_PLAYER_REQUEST_FAILED: "
+                        + e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+            }
+            playerResponse = mwebResponse;
+            try {
+                checkPlayabilityStatus(playerResponse.getObject(PLAYABILITY_STATUS));
+            } catch (final Exception e) {
+                final JsonObject rejectedStatus = playerResponse.getObject(PLAYABILITY_STATUS);
+                final String status = rejectedStatus == null ? "missing"
+                        : rejectedStatus.getString("status", "missing");
+                final String reason = rejectedStatus == null ? "missing"
+                        : rejectedStatus.getString("reason", "missing");
+                throw new ExtractionException("MWEB_PLAYABILITY_REJECTED: status=" + status
+                        + ", reason=" + reason + "; " + e.getMessage(), e);
+            }
             if (isPlayerResponseNotValid(playerResponse, videoId)) {
-                throw new ExtractionException("MWEB player response is not valid");
+                throw new ExtractionException("MWEB_RESPONSE_INVALID after playability check");
             }
             mwebStreamingData = playerResponse.getObject(STREAMING_DATA);
+            if (mwebStreamingData == null) {
+                throw new ExtractionException("MWEB_RESPONSE_HAS_NO_STREAMING_DATA");
+            }
         }
 
         setStreamType();
